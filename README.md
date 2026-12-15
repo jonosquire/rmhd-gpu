@@ -410,41 +410,50 @@ python -m rmhdgpu.run examples/controlled_target_s09.input
 python -m rmhdgpu.run examples/controlled_power_alfvenic.input
 ```
 
-Two optional controls can be added to the existing `[forcing.controlled_shell]`
-table. All existing defaults are unchanged: `phase_model = "none"`, a single
-actuator at `kz_index = 1`, and no per-plane reporting.
+To drive modes with a fixed template, set `phase_model` in the existing
+`[forcing.controlled_shell]` table. Both target and constant-power control
+support this model. The defaults remain `phase_model = "none"`, one actuator
+at `kz_index = 1` and no per-plane reporting.
 
 ```toml
 [forcing.controlled_shell]
 # Retain the existing shell bounds, branches and branch target tables.
-phase_model = "random_increment_phase"
+phase_model = "template_increment_phase"
 kz_indices = [1, 2, 3, 4, 5]  # Optional; omitting it uses [kz_index].
 report_parallel_planes = true  # Optional diagnostic output; default false.
 ```
 
-`random_increment_phase` applies full-circle random phases to an **added
-increment** on positive-gain events. One signed amplitude solves the requested
-shell-energy change including the cross term with the existing field. Individual
-modes can lose energy even when the shell total gains energy. Negative gains use
-the original real damping; zero gain leaves the fields unchanged. The existing
-`none` and `fixed_gain_angle` update arithmetic is preserved. `phase_angle_max`
-only controls `fixed_gain_angle`; random-increment phases always span the full
-circle. The global energy-control sign means the final applied increments are
-not unconditioned independent uniform phases.
+The two additive phase models differ in how they supply positive work.
 
-The seed determines independent startup and phase streams. Every actual forcing
-event consumes one phase draw per mode, including damping and zero-gain events;
-pending intervals consume none. Event CSVs record draw hashes, phase statistics,
-and actual linear/quadratic work. The existing `forcing_history` and
-`restore_forcing_history` APIs serialize the RNG and phase history as well as the
-pending interval. Restoring these requires the same configuration and saved
-fields; this does not add a whole-simulation restart facility.
+- `template_increment_phase` gives every driven mode the same energy in the
+  raw direction, with fresh independent full-circle phases. This lets depleted
+  modes refill even if their current amplitudes vanish. The controller projects
+  out the real energy overlap with the branch field once across all selected
+  planes. One nonnegative amplitude then supplies the requested work. The
+  projection and update can give different work to each mode.
+- `random_increment_phase` scales the raw direction by each mode's current
+  amplitude, with equal direction energy across planes for multiple harmonics.
+  One signed amplitude accounts for the cross term with the existing field.
+  An empty mode in a populated plane stays empty under this kick.
+
+Both models require positive total actuator energy after startup. Negative gains
+apply real damping and zero gain leaves the fields unchanged. `phase_angle_max`
+only controls `fixed_gain_angle`. The random angles describe the raw direction.
+Energy control correlates the applied increments.
+
+The seed determines independent startup and phase streams. Each additive model
+uses its own phase streams. Each forcing event draws one angle per mode,
+including damping and zero-gain events. Pending intervals consume no draws.
+The event CSV records draw hashes, phase statistics and actual linear and
+quadratic work. For template increments, `phase_overlap` measures the residual
+after projection. Its sign never selects the kick. Use `forcing_history` and
+`restore_forcing_history` with the same fields and configuration to reproduce
+the RNG state, phase history and pending interval.
 
 `kz_indices` must be sorted, unique positive integers below the Nyquist plane and
-inside the dealias mask. They share **one branch target or power**, not a full
-target per plane. Startup template energy is divided equally across planes.
-For positive random increments, each plane has equal direction energy before
-the single aggregate work solve; actual injected work can differ by plane.
+inside the dealias mask. They share **one branch target or power**. Startup
+template energy is divided equally across planes. Individual planes can lose
+energy during a positive branch kick.
 Perpendicular-shell feedback still counts every transverse mode and retained
 parallel plane only once. Positive rFFT harmonics include their negative
 conjugates through the usual factor of two.
@@ -452,8 +461,9 @@ conjugates through the usual factor of two.
 `kz_index` remains the reference for the controller's default timescale/rate
 settings. For example, `kz_index = 1, kz_indices = [5]` forces only harmonic 5
 without changing those reference defaults. `report_parallel_planes` adds
-zero-plane/actuator-plane energies and, for random increments, per-plane work;
-it does not change amplitude feedback or the forced modes.
+zero-plane and actuator-plane energies and, for both additive models, per-plane
+work. For template increments the reported direction norms include the
+projection. Turning on reporting leaves feedback and actuation unchanged.
 
 ### Dissipation
 
